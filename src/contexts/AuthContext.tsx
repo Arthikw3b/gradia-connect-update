@@ -1,0 +1,159 @@
+import { createContext, useContext, useState, useEffect, ReactNode } from "react";
+import { supabase } from "@/integrations/supabase/client";
+import { User, Session } from "@supabase/supabase-js";
+
+interface Profile {
+  id: string;
+  full_name: string;
+  email: string;
+  role: "employer" | "candidate" | "sponsor" | "admin" | "owner";
+  mobile?: string;
+  location?: string;
+  linkedin?: string;
+  website?: string;
+  profile_picture?: string;
+  resume_url?: string;
+  experience_level?: string;
+  preferred_role?: string;
+  company_name?: string;
+  company_description?: string;
+  date_of_birth?: string;
+  gender?: string;
+  languages?: string[];
+  current_state?: string;
+  current_district?: string;
+  alternate_number?: string;
+  highest_qualification?: string;
+  office_type?: string;
+  preferred_state?: string;
+  preferred_district?: string;
+  preferred_state_2?: string;
+  preferred_district_2?: string;
+  segment?: string;
+  program?: string;
+  classes_handled?: string;
+  batch?: string;
+  primary_subject?: string;
+}
+
+interface AuthContextType {
+  user: User | null;
+  profile: Profile | null;
+  session: Session | null;
+  isAuthenticated: boolean;
+  isLoading: boolean;
+  logout: () => Promise<void>;
+  refreshProfile: () => Promise<void>;
+}
+
+const AuthContext = createContext<AuthContextType | undefined>(undefined);
+
+export const AuthProvider = ({ children }: { children: ReactNode }) => {
+  const [user, setUser] = useState<User | null>(null);
+  const [session, setSession] = useState<Session | null>(null);
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+
+  const fetchProfile = async (userId: string) => {
+    console.log("Fetching profile for user:", userId);
+    try {
+      const { data, error } = await supabase
+        .from("profiles")
+        .select("*")
+        .eq("id", userId)
+        .maybeSingle();
+
+      if (error) {
+        console.error("Error fetching profile:", error);
+        return;
+      }
+
+      if (data) {
+        console.log("Profile fetched successfully:", data.role);
+        setProfile(data as Profile);
+      } else {
+        console.log("No profile found for user");
+        setProfile(null);
+      }
+    } catch (err) {
+      console.error("Exception fetching profile:", err);
+    }
+  };
+
+  const refreshProfile = async () => {
+    if (user?.id) {
+      await fetchProfile(user.id);
+    }
+  };
+
+  useEffect(() => {
+    // Set up auth state listener FIRST
+    const { data: { subscription } } = supabase.auth.onAuthStateChange(
+      (event, session) => {
+        console.log("Auth state changed:", event, session?.user?.email);
+        setSession(session);
+        setUser(session?.user ?? null);
+        
+        if (session?.user) {
+          // Use setTimeout to prevent deadlock
+          setTimeout(() => {
+            fetchProfile(session.user.id).finally(() => {
+              setIsLoading(false);
+            });
+          }, 0);
+        } else {
+          setProfile(null);
+          setIsLoading(false);
+        }
+      }
+    );
+
+    // THEN check for existing session
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      console.log("Initial session check:", session?.user?.email);
+      setSession(session);
+      setUser(session?.user ?? null);
+      
+      if (session?.user) {
+        fetchProfile(session.user.id).finally(() => {
+          setIsLoading(false);
+        });
+      } else {
+        setIsLoading(false);
+      }
+    });
+
+    return () => subscription.unsubscribe();
+  }, []);
+
+  const logout = async () => {
+    await supabase.auth.signOut();
+    setUser(null);
+    setSession(null);
+    setProfile(null);
+  };
+
+  return (
+    <AuthContext.Provider
+      value={{
+        user,
+        profile,
+        session,
+        isAuthenticated: !!session,
+        isLoading,
+        logout,
+        refreshProfile,
+      }}
+    >
+      {children}
+    </AuthContext.Provider>
+  );
+};
+
+export const useAuth = () => {
+  const context = useContext(AuthContext);
+  if (context === undefined) {
+    throw new Error("useAuth must be used within an AuthProvider");
+  }
+  return context;
+};
